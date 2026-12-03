@@ -1,1 +1,98 @@
+name: Android ARM64 llama.cpp b9590
 
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout exact llama.cpp revision
+        uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          ref: d2462f8f7ac6d80070a587ffebf6cd73730f4280
+          path: llama.cpp
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+
+      - name: Install Android NDK
+        run: |
+          sdkmanager --install "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Configure Android ARM64 build
+        working-directory: llama.cpp
+        run: |
+          cmake -S . -B build-android -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-28 \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/stage" \
+            -DBUILD_SHARED_LIBS=ON \
+            -DGGML_BACKEND_DL=ON \
+            -DGGML_CPU_ALL_VARIANTS=ON \
+            -DGGML_CPU=ON \
+            -DGGML_NATIVE=OFF \
+            -DGGML_OPENMP=OFF \
+            -DGGML_LLAMAFILE=OFF \
+            -DGGML_VULKAN=OFF \
+            -DGGML_OPENCL=OFF \
+            -DLLAMA_BUILD_COMMON=ON \
+            -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_SERVER=ON \
+            -DLLAMA_BUILD_UI=OFF \
+            -DLLAMA_USE_PREBUILT_UI=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_APP=OFF \
+            -DLLAMA_OPENSSL=OFF
+
+      - name: Compile
+        working-directory: llama.cpp
+        run: |
+          cmake --build build-android --config Release --parallel 2
+
+      - name: Install and package
+        working-directory: llama.cpp
+        run: |
+          cmake --install build-android --config Release
+
+          test -x "$GITHUB_WORKSPACE/stage/bin/llama-server"
+
+          find "$GITHUB_WORKSPACE/stage" -type f -print | sort \
+            > "$GITHUB_WORKSPACE/stage/BUILD-FILES.txt"
+
+          grep -q 'android_armv8.2_1' "$GITHUB_WORKSPACE/stage/BUILD-FILES.txt"
+
+          {
+            echo "Project: llama.cpp"
+            echo "Source commit: $(git rev-parse HEAD)"
+            echo "Version target: b9590"
+            echo "Architecture: Android arm64-v8a"
+            echo "NDK: 27.2.12479018"
+            echo "CPU variants: enabled"
+            echo "Dynamic backends: enabled"
+          } > "$GITHUB_WORKSPACE/stage/BUILD-INFO.txt"
+
+          cd "$GITHUB_WORKSPACE"
+          tar -czf qwen-android-arm64-b9590.tar.gz stage/
+          sha256sum qwen-android-arm64-b9590.tar.gz \
+            > qwen-android-arm64-b9590.tar.gz.sha256
+
+      - name: Upload build and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen-android-arm64-b9590
+          path: |
+            qwen-android-arm64-b9590.tar.gz
+            qwen-android-arm64-b9590.tar.gz.sha256
+          retention-days: 14
